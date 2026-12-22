@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>積立と取り崩しのシミュレーター</title>
+<style>
+:root{color-scheme:light;--bg:#eef3f1;--card:#fff;--ink:#14312b;--sub:#56706a;--line:#cbd9d4;--nisa:#0f766e;--grow:#3b6fb6;--tax:#d08a1e;--bad:#b3261e}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0f1d1a;--card:#172925;--ink:#e3efeb;--sub:#9bb5ae;--line:#2f4741;--nisa:#3fbfae;--grow:#7fa8e6;--tax:#e8ac4e;--bad:#ff8a80}}
+*{box-sizing:border-box}
+body{margin:0;padding:16px;background:var(--bg);color:var(--ink);font:15px/1.6 system-ui,sans-serif}
+main{max-width:760px;margin:auto}
+h1{font-size:1.35rem}h2{font-size:1.05rem;margin:0 0 8px}
+section{background:var(--card);border-radius:12px;padding:14px;margin-bottom:12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px}
+label{display:block;font-size:.8rem;color:var(--sub)}
+input,select,button{width:100%;padding:8px;font:inherit;font-size:16px;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px}
+button{cursor:pointer;width:auto}
+.row,.stack{display:flex;flex-direction:column;gap:8px}
+.row{border:1px solid var(--line);border-radius:8px;padding:10px;margin-bottom:8px}
+.row button{align-self:flex-end}
+dl{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;font-size:.85rem}dt{font-weight:600}dd{margin:0;color:var(--sub)}
+#result{font-weight:600}
+#error{color:var(--bad)}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;white-space:nowrap}
+th,td{padding:4px 8px;text-align:right;border-bottom:1px solid var(--line)}
+svg{width:100%;height:auto;display:block}
+small{color:var(--sub)}
+</style>
+</head>
+<body>
+<main>
+<h1>積立と取り崩しのシミュレーター</h1>
+
+<section>
+<h2>1. あなたについて</h2>
+<div class="stack">
+<label>生まれた年月<input id="birth" type="month" value="2000-01" ></label>
+<label>シミュレーションの開始年月<input id="start" type="month" value="2026-12" ></label>
+<label>積立を終える年齢<input id="endAge" type="number" value="60" ></label>
+</div>
+</section>
+
+<section>
+<h2>2. いまの元本</h2>
+<div class="stack">
+<label>つみたて投資枠（旧・積立NISA）（万円）<input id="initialT" type="number" value="0" min="0"></label>
+<label>成長投資枠（万円）<input id="initialG" type="number" value="0" min="0"></label>
+</div>
+</section>
+
+<section>
+<h2>3. 毎月の積立額</h2>
+<dl><dt>つみたて投資枠（旧・積立NISA）</dt><dd>投資信託をコツコツ積み立てる枠</dd><dt>成長投資枠</dt><dd>株や投資信託を、一括でも買える枠</dd></dl>
+<div id="plan"></div>
+<button id="add" type="button">年齢の区切りを追加</button>
+</section>
+
+<section>
+<h2>4. 運用の年利</h2>
+<div class="stack">
+<label>積立中の年利（%）<input id="rate" type="number" value="3" step="0.1"></label>
+<label>取り崩し中の年利（%）<input id="wRate" type="number" value="3" step="0.1"></label>
+</div>
+</section>
+
+<section>
+<h2>5. NISAの枠 <small>制度の上限。通常は変更不要</small></h2>
+<div class="stack">
+<label>NISA全体の生涯上限（万円）<input id="limit" type="number" value="1800" min="0"></label>
+<label>つみたて投資枠（旧・積立NISA）の年間上限（万円）<input id="yearLimit" type="number" value="120" min="0"></label>
+<label>成長投資枠の年間上限（万円）<input id="yearLimitG" type="number" value="240" min="0"></label>
+<label>成長投資枠の生涯上限（万円）<input id="limitG" type="number" value="1200" min="0"></label>
+</div>
+</section>
+
+<section>
+<h2>6. 取り崩し</h2>
+<div class="stack">
+<label>開始年齢<input id="wAge" type="number" value="60"></label>
+<label>終了年齢<input id="wEnd" type="number" value="95"></label>
+<label>方法<select id="mode"><option value="fixed">定額（手取りの月額）</option><option value="percent">定率（残高の年◯%）</option></select></label>
+<label>月額（万円）または年率（%）<input id="wValue" type="number" value="20" min="0" step="0.1"></label>
+<label>先に取り崩す口座<select id="order"><option value="taxable">課税口座→成長枠→つみたて枠</option><option value="nisa">成長枠→つみたて枠→課税口座</option></select></label>
+</div>
+</section>
+
+<p id="error" role="alert"></p>
+<div id="output">
+<section><h2>結果</h2><div id="result" aria-live="polite"></div></section>
+<section><h2>資産の推移</h2><div id="chart"></div><small><span style="color:var(--nisa)">■</span> つみたて枠　<span style="color:var(--grow)">■</span> 成長枠　<span style="color:var(--tax)">■</span> 課税口座（税引前）</small></section>
+<section><h2>積立期</h2><div class="scroll"><table id="t1"></table></div></section>
+<section><h2>取り崩し期</h2><div class="scroll"><table id="t2"></table></div></section>
+</div>
+<small>金額は概算です。税率20.315%、インフレと手数料は考慮していません。年利は保証されず、元本割れもあります。</small>
+</main>
+<script>
+'use strict';
+const TAX = 0.20315;
+const $ = id => document.getElementById(id);
+const man = v => (v / 1e4).toLocaleString('ja-JP', {maximumFractionDigits: 1}) + '万';
+const monthly = annual => Math.pow(1 + annual / 100, 1 / 12) - 1;
+const taxOn = a => Math.max(a.v - a.p, 0) * TAX;
+
+/** 入力値を範囲チェックして返す。範囲外は例外。 */
+function num(el, min, max, name) {
+  const n = el.value.trim() === '' ? NaN : Number(el.value);
+  if (!(n >= min && n <= max)) throw new Error(`${name}は${min}〜${max}で入力してください。`);
+  return n;
+}
+function ym(id, name) {
+  const [y, m] = $(id).value.split('-').map(Number);
+  if (!y || !m) throw new Error(`${name}を入力してください。`);
+  return y * 12 + m - 1;
+}
+
+function addRow(age = '', amount = '', amountG = 0) {
+  const row = document.createElement('div');
+  row.className = 'row';
+  row.innerHTML = '<label>何歳から<input type="number" class="age"></label><label>つみたて投資枠（旧・積立NISA）（万円/月）<input type="number" class="amt" min="0" step="0.1"></label><label>成長投資枠（万円/月）<input type="number" class="amtG" min="0" step="0.1"></label><button type="button">この区切りを削除</button>';
+  row.querySelector('.age').value = age;
+  row.querySelector('.amt').value = amount;
+  row.querySelector('.amtG').value = amountG;
+  row.querySelector('button').onclick = () => { row.remove(); render(); };
+  $('plan').append(row);
+}
+
+/**
+ * 口座 a = {v: 評価額, p: 元本} から取り崩す。
+ * net=true なら amount は手取り額、false なら売却額。
+ * 元本は売却した割合だけ減らし、課税口座は利益部分に課税する。
+ */
+function sell(a, amount, taxable, net) {
+  if (a.v <= 0 || amount <= 0) return {gross: 0, tax: 0};
+  const rate = taxable ? Math.max(a.v - a.p, 0) / a.v * TAX : 0;
+  const gross = Math.min(net ? amount / (1 - rate) : amount, a.v);
+  a.p *= 1 - gross / a.v;
+  a.v -= gross;
+  return {gross, tax: gross * rate};
+}
+
+function simulate() {
+  const birth = ym('birth', '生まれた年月'), start = ym('start', '開始年月');
+  const age0 = Math.floor((start - birth) / 12);
+  if (age0 < 0 || age0 > 100) throw new Error('生まれた年月と開始年月を確認してください。');
+  const endAge = num($('endAge'), age0 + 1, 100, '積立を終える年齢');
+  const wAge = num($('wAge'), endAge, 110, '取り崩し開始年齢');
+  const wEnd = num($('wEnd'), wAge + 1, 120, '取り崩し終了年齢');
+  const r = monthly(num($('rate'), -10, 20, '積立中の年利'));
+  const wr = monthly(num($('wRate'), -10, 20, '取り崩し中の年利'));
+  const limit = num($('limit'), 0, 1e5, 'NISA生涯枠') * 1e4;
+  const yearLimit = num($('yearLimit'), 0, 1e5, 'つみたて枠の年間上限') * 1e4;
+  const yearLimitG = num($('yearLimitG'), 0, 1e5, '成長枠の年間上限') * 1e4;
+  const fixed = $('mode').value === 'fixed';
+  const value = num($('wValue'), 0, fixed ? 10000 : 100, fixed ? '月額' : '年率');
+  const plan = [...$('plan').children].map(row => ({
+    age: num(row.querySelector('.age'), 0, 100, '積立の年齢'),
+    amt: num(row.querySelector('.amt'), 0, 10000, 'つみたて枠の積立額') * 1e4,
+    amtG: num(row.querySelector('.amtG'), 0, 10000, '成長枠の積立額') * 1e4
+  })).sort((a, b) => a.age - b.age);
+
+  const limitG = Math.min(num($('limitG'), 0, 1e5, '成長枠の生涯上限') * 1e4, limit);
+  const initT = num($('initialT'), 0, 1e6, 'つみたて枠の現在の元本') * 1e4;
+  const initG = num($('initialG'), 0, 1e6, '成長枠の現在の元本') * 1e4;
+  if (initG > limitG) throw new Error('成長枠の現在の元本が、成長枠の生涯上限を超えています。');
+  // 合計が生涯枠を超える分は課税口座へ(成長枠を優先して確保)
+  const nG = initG, nT = Math.min(initT, limit - nG);
+  const grow = {v: nG, p: nG}, nisaT = {v: nT, p: nT};
+  const tax = {v: initT - nT, p: initT - nT};
+  const nisa = nisaT; // 取り崩し用の別名は使わず、下で3口座を扱う
+  let used = nT + nG, usedG = nG, usedYear = 0, usedYearG = 0, full = null, t = start;
+  const age = () => Math.floor((t - birth) / 12);
+  const snap = a => ({age: a, n: nisaT.v, g: grow.v, t: tax.v, p: nisaT.p + grow.p + tax.p, tax: taxOn(tax)});
+  const saving = [snap(age0)], drawing = [];
+
+  // 積立期(年間枠は暦年でリセット)
+  for (; age() < endAge; t++) {
+    if (t % 12 === 0) { usedYear = 0; usedYearG = 0; }
+    nisaT.v *= 1 + r; grow.v *= 1 + r; tax.v *= 1 + r;
+    const cur = plan.filter(x => x.age <= age()).at(-1) ?? {amt: 0, amtG: 0};
+    // つみたて枠を先に入れ、合計枠・年間枠・成長枠の生涯上限の範囲で受け入れる
+    const n = Math.max(0, Math.min(cur.amt, limit - used, yearLimit - usedYear));
+    nisaT.v += n; nisaT.p += n; used += n; usedYear += n;
+    const g = Math.max(0, Math.min(cur.amtG, limit - used, limitG - usedG, yearLimitG - usedYearG));
+    grow.v += g; grow.p += g; used += g; usedG += g; usedYearG += g;
+    const over = cur.amt + cur.amtG - n - g;
+    tax.v += over; tax.p += over;
+    if (full === null && limit > 0 && used >= limit) full = age();
+    const next = Math.floor((t + 1 - birth) / 12);
+    if (next > age() && (next % 5 === 0 || next === endAge)) saving.push(snap(next));
+  }
+  const end = snap(endAge);
+
+  // 取り崩し開始まで運用のみ
+  for (; age() < wAge; t++) { nisaT.v *= 1 + r; grow.v *= 1 + r; tax.v *= 1 + r; }
+  const begin = snap(wAge);
+  drawing.push({...begin, net: 0});
+
+  let totalNet = 0, totalTax = 0, yearNet = 0, out = null;
+  for (; age() < wEnd; t++) {
+    nisaT.v *= 1 + wr; grow.v *= 1 + wr; tax.v *= 1 + wr;
+    let rest = fixed ? value * 1e4 : (nisaT.v + grow.v + tax.v) * value / 1200;
+    const accounts = [[tax, true], [grow, false], [nisaT, false]];
+    if ($('order').value === 'nisa') accounts.push(accounts.shift());
+    for (const [a, taxable] of accounts) {
+      const s = sell(a, rest, taxable, fixed);
+      const got = s.gross - s.tax;
+      rest -= fixed ? got : s.gross;
+      yearNet += got; totalNet += got; totalTax += s.tax;
+    }
+    if (out === null && nisaT.v + grow.v + tax.v < 1) out = age();
+    const next = Math.floor((t + 1 - birth) / 12);
+    if (next > age()) {
+      if (next % 5 === 0 || next === wEnd) { drawing.push({...snap(next), net: yearNet}); }
+      yearNet = 0;
+    }
+  }
+  return {saving, drawing, end, begin, full, out, totalNet, totalTax, wEnd, last: snap(wEnd)};
+}
+
+function table(id, head, rows) {
+  const el = $(id);
+  el.replaceChildren();
+  [head, ...rows].forEach((cells, i) => {
+    const tr = el.insertRow();
+    cells.forEach(c => tr.append(Object.assign(document.createElement(i ? 'td' : 'th'), {textContent: c})));
+  });
+}
+
+function chart(points) {
+  const max = Math.max(1, ...points.map(d => d.n + d.g + d.t)), w = 700 / points.length;
+  const bar = (x, y, h, color) => `<rect x="${x}" y="${y}" width="${w * .75}" height="${h}" fill="var(--${color})"/>`;
+  const bars = points.map((d, i) => {
+    const x = i * w, hn = d.n / max * 180, hg = d.g / max * 180, ht = d.t / max * 180;
+    return bar(x, 200 - hn, hn, 'nisa') + bar(x, 200 - hn - hg, hg, 'grow') + bar(x, 200 - hn - hg - ht, ht, 'tax') +
+      `<text x="${x + w * .375}" y="218" text-anchor="middle" font-size="${Math.min(18, w * .5)}" fill="currentColor">${d.age}</text>`;
+  }).join('');
+  $('chart').innerHTML = `<svg viewBox="0 0 700 224" role="img" aria-label="年齢ごとの資産額"><text x="0" y="12" font-size="14" fill="currentColor">最大 ${man(max)}円</text>${bars}</svg>`;
+}
+
+function render() {
+  try {
+    const s = simulate();
+    $('error').textContent = '';
+    $('output').hidden = false;
+    const lines = [
+      `積立終了時の手取り：${man(s.end.n + s.end.g + s.end.t - s.end.tax)}円（元本 ${man(s.end.p)}円）`,
+      `NISA生涯枠（合計）：${s.full === null ? '積立期間内は使い切りません' : s.full + '歳で使い切ります'}`,
+      s.out === null ? `${s.wEnd}歳時点の残り（税引後）：${man(s.last.n + s.last.g + s.last.t - s.last.tax)}円` : `${s.out}歳で資産がなくなります`,
+      `取り崩しの手取り合計：${man(s.totalNet)}円（税金 ${man(s.totalTax)}円）`
+    ];
+    $('result').replaceChildren(...lines.map(x => Object.assign(document.createElement('div'), {textContent: x})));
+    const cols = d => [d.age + '歳', man(d.n), man(d.g), man(d.t), man(d.n + d.g + d.t - d.tax)];
+    table('t1', ['年齢', 'つみたて投資枠', '成長投資枠', '課税', '税引後合計', '元本', '利益'],
+      s.saving.map(d => [...cols(d), man(d.p), man(d.n + d.g + d.t - d.p)]));
+    table('t2', ['年齢', 'つみたて投資枠', '成長投資枠', '課税', '税引後合計', '直前1年の手取り'],
+      s.drawing.map(d => [...cols(d), man(d.net)]));
+    chart([...s.saving, ...s.drawing.filter(d => d.age > s.saving.at(-1).age)]);
+  } catch (e) {
+    $('error').textContent = e.message;
+    $('output').hidden = true;
+  }
+}
+
+[[25,2],[27,3],[29,4],[31,5],[33,6],[35,7],[37,8]].forEach(([a, m]) => addRow(a, m, 0));
+$('add').onclick = () => { addRow(); render(); };
+document.querySelector('main').addEventListener('input', render);
+render();
+</script>
+</body>
+</html>
